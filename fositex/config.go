@@ -12,8 +12,6 @@ import (
 
 	"github.com/hashicorp/go-retryablehttp"
 
-	"github.com/ory/x/httpx"
-
 	"github.com/ory/hydra/v2/driver/config"
 	"github.com/ory/hydra/v2/fosite"
 	"github.com/ory/hydra/v2/fosite/compose"
@@ -22,6 +20,8 @@ import (
 	"github.com/ory/hydra/v2/oauth2"
 	"github.com/ory/hydra/v2/persistence"
 	"github.com/ory/hydra/v2/x"
+	"github.com/ory/x/httpx"
+	"github.com/ory/x/logrusx"
 	"github.com/ory/x/stringslice"
 	"github.com/ory/x/urlx"
 )
@@ -31,6 +31,7 @@ type (
 		config.Provider
 		persistence.Provider
 		httpx.ClientProvider
+		logrusx.Provider
 		ClientHasher() fosite.Hasher
 		ExtraFositeFactories() []Factory
 	}
@@ -213,6 +214,28 @@ func (c *Config) GetAllowedPrompts(context.Context) []string {
 
 func (c *Config) GetRedirectSecureChecker(context.Context) func(context.Context, *url.URL) bool {
 	return x.IsRedirectURISecure(c.deps.Config())
+}
+
+// GetRedirectURIAuditLogger emits an audit log entry for every redirect URI
+// matching decision. Wildcard matches and rejected fuzzy matches are both
+// recorded so that wildcard usage remains traceable to the client record that
+// explicitly opted into it.
+func (c *Config) GetRedirectURIAuditLogger(ctx context.Context) fosite.RedirectURIAuditLogger {
+	return func(ctx context.Context, event fosite.RedirectURIAuditEvent) {
+		entry := c.deps.Logger().
+			WithContext(ctx).
+			WithField("client_id", event.ClientID).
+			WithField("requested_redirect_uri", event.Requested).
+			WithField("matched_redirect_uri", event.Matched).
+			WithField("wildcard", event.Wildcard).
+			WithField("allowed", event.Allowed).
+			WithField("audit", "redirect_uri_match")
+		if event.Allowed {
+			entry.Info("OAuth 2.0 redirect_uri matched a registered entry.")
+		} else {
+			entry.Warn("OAuth 2.0 redirect_uri did not match any registered entry and was rejected.")
+		}
+	}
 }
 
 func (c *Config) GetAccessTokenIssuer(ctx context.Context) string {

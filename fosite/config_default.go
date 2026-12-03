@@ -32,6 +32,7 @@ var (
 	_ ScopeStrategyProvider                           = (*Config)(nil)
 	_ AudienceStrategyProvider                        = (*Config)(nil)
 	_ RedirectSecureCheckerProvider                   = (*Config)(nil)
+	_ RedirectURIAuditLoggerProvider                  = (*Config)(nil)
 	_ RefreshTokenScopesProvider                      = (*Config)(nil)
 	_ DisableRefreshTokenValidationProvider           = (*Config)(nil)
 	_ AccessTokenIssuerProvider                       = (*Config)(nil)
@@ -141,6 +142,11 @@ type Config struct {
 
 	// RedirectSecureChecker is a function that returns true if the provided URL can be securely used as a redirect URL.
 	RedirectSecureChecker func(context.Context, *url.URL) bool
+
+	// RedirectURIAuditLogger receives one event per redirect URI matching
+	// decision, including rejected fuzzy matches and accepted wildcard
+	// matches. It is optional and defaults to no auditing.
+	RedirectURIAuditLogger RedirectURIAuditLogger
 
 	// RefreshTokenScopes defines which OAuth scopes will be given refresh tokens during the authorization code grant exchange. This defaults to "offline" and "offline_access". When set to an empty array, all exchanges will be given refresh tokens.
 	RefreshTokenScopes []string
@@ -472,6 +478,11 @@ func (c *Config) GetRedirectSecureChecker(_ context.Context) func(context.Contex
 		return IsRedirectURISecure
 	}
 	return c.RedirectSecureChecker
+}
+
+// GetRedirectURIAuditLogger returns the configured audit logger or nil.
+func (c *Config) GetRedirectURIAuditLogger(_ context.Context) RedirectURIAuditLogger {
+	return c.RedirectURIAuditLogger
 }
 
 // GetRefreshTokenScopes returns which scopes will provide refresh tokens.

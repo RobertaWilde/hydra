@@ -15,11 +15,12 @@ import (
 	"github.com/hashicorp/go-retryablehttp"
 	"github.com/pkg/errors"
 
-	"github.com/ory/x/httpx"
-
 	"github.com/ory/herodot"
 	"github.com/ory/hydra/v2/driver/config"
+	"github.com/ory/hydra/v2/fosite"
+	"github.com/ory/x/httpx"
 	"github.com/ory/x/ipx"
+	"github.com/ory/x/logrusx"
 )
 
 var supportedAuthTokenSigningAlgs = []string{
@@ -41,6 +42,7 @@ func isSupportedAuthTokenSigningAlg(alg string) bool {
 type validatorRegistry interface {
 	httpx.ClientProvider
 	config.Provider
+	logrusx.Provider
 }
 
 type Validator struct {
@@ -173,10 +175,18 @@ func (v *Validator) Validate(ctx context.Context, c *Client) error {
 
 	redirs := make([]*url.URL, len(c.RedirectURIs))
 	for i, r := range c.RedirectURIs {
-		if strings.Contains(r, "#") {
-			return errors.WithStack(ErrInvalidRedirectURI.WithHint("Redirect URIs must not contain fragments (#)."))
+		pattern, err := fosite.ParseRedirectURIPattern(r)
+		if err != nil {
+			return errors.WithStack(ErrInvalidRedirectURI.WithHintf("Unable to validate redirect URL %q: %s", r, err))
 		}
-		var err error
+		if pattern.HasWildcard {
+			// Wildcards are an explicit opt-in: every accepted pattern is
+			// auditable in the client record and the server logs.
+			v.r.Logger().
+				WithField("client_id", c.GetID()).
+				WithField("redirect_uri", r).
+				Warn("Registered a wildcard redirect URI; wildcard entries only match bounded sub-domain labels of the pattern's registrable domain.")
+		}
 		redirs[i], err = url.ParseRequestURI(r)
 		if err != nil {
 			return errors.WithStack(ErrInvalidRedirectURI.WithHintf("Unable to parse redirect URL: %s", r))

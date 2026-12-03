@@ -103,7 +103,13 @@ func isMatchingRedirectURI(uri string, haystack []string) (string, bool) {
 	}
 
 	for _, b := range haystack {
-		if b == uri {
+		pattern, err := ParseRedirectURIPattern(b)
+		if err != nil {
+			// An invalid registered entry can never authorize a redirect;
+			// skip it instead of falling back to a loose comparison.
+			continue
+		}
+		if pattern.Match(uri) {
 			return b, true
 		} else if isMatchingAsLoopback(requested, b) {
 			// We have to return the requested URL here because otherwise the port might get lost (see isMatchingAsLoopback)

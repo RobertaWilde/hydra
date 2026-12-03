@@ -192,12 +192,40 @@ func (f *Fosite) validateAuthorizeRedirectURI(ctx context.Context, request *Auth
 	// Validate redirect uri
 	redirectURI, err := MatchRedirectURIWithClientRedirectURIs(rawRedirURI, request.Client)
 	if err != nil {
+		f.auditRedirectURIMatch(ctx, request, rawRedirURI, "", false)
 		return err
 	} else if !IsValidRedirectURI(redirectURI) {
+		f.auditRedirectURIMatch(ctx, request, rawRedirURI, "", false)
 		return errorsx.WithStack(ErrInvalidRequest.WithHintf("The redirect URI '%s' contains an illegal character (for example #) or is otherwise invalid.", redirectURI))
 	}
+	matched, _ := isMatchingRedirectURI(rawRedirURI, request.Client.GetRedirectURIs())
+	f.auditRedirectURIMatch(ctx, request, rawRedirURI, matched, true)
 	request.RedirectURI = redirectURI
 	return nil
+}
+
+func (f *Fosite) auditRedirectURIMatch(ctx context.Context, request *AuthorizeRequest, requested, matched string, allowed bool) {
+	provider, ok := f.Config.(RedirectURIAuditLoggerProvider)
+	if !ok {
+		return
+	}
+	logger := provider.GetRedirectURIAuditLogger(ctx)
+	if logger == nil {
+		return
+	}
+	var wildcard bool
+	if matched != "" {
+		if pattern, err := ParseRedirectURIPattern(matched); err == nil {
+			wildcard = pattern.HasWildcard
+		}
+	}
+	logger(ctx, RedirectURIAuditEvent{
+		ClientID:  request.GetClient().GetID(),
+		Requested: requested,
+		Matched:   matched,
+		Allowed:   allowed,
+		Wildcard:  wildcard,
+	})
 }
 
 func (f *Fosite) parseAuthorizeScope(_ *http.Request, request *AuthorizeRequest) error {

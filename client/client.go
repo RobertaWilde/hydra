@@ -63,6 +63,13 @@ type Client struct {
 	// RedirectURIs is an array of allowed redirect urls for the client.
 	//
 	// Example: http://mydomain/oauth/callback
+	//
+	// Entries are matched with exact string comparison; appending a suffix or
+	// using another sub-domain never matches. A wildcard is only honored when
+	// explicitly registered as a bounded left-most host label, for example
+	// "https://*.example.com/callback". Unbounded wildcards such as
+	// "https://*example.com" or "https://*.com" are rejected at registration
+	// time, and every accepted wildcard entry is written to the audit log.
 	RedirectURIs sqlxx.StringSliceJSONFormat `json:"redirect_uris" db:"redirect_uris"`
 
 	// OAuth 2.0 Client Grant Types

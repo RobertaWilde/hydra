@@ -404,3 +404,56 @@ func TestValidateDynamicRegistration(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRedirectURIWildcards(t *testing.T) {
+	ctx := context.Background()
+	reg := testhelpers.NewRegistryMemory(t, driver.WithConfigOptions(configx.WithValues(map[string]any{
+		config.KeySubjectTypesSupported: []string{"public"},
+		config.KeyDefaultClientScope:    []string{"openid"},
+	})))
+	v := NewValidator(reg)
+
+	for _, tc := range []struct {
+		name      string
+		redirects []string
+		expectErr bool
+	}{
+		{
+			name:      "exact redirect URIs stay valid",
+			redirects: []string{"https://example.com/callback"},
+		},
+		{
+			name:      "bounded wildcard is explicitly accepted",
+			redirects: []string{"https://*.example.com/callback"},
+		},
+		{
+			name:      "unbounded wildcard is rejected",
+			redirects: []string{"https://*example.com/callback"},
+			expectErr: true,
+		},
+		{
+			name:      "public suffix wildcard is rejected",
+			redirects: []string{"https://*.com/callback"},
+			expectErr: true,
+		},
+		{
+			name:      "path wildcard is rejected",
+			redirects: []string{"https://example.com/*"},
+			expectErr: true,
+		},
+		{
+			name:      "fragment is rejected",
+			redirects: []string{"https://example.com/callback#frag"},
+			expectErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := v.Validate(ctx, &Client{ID: "wildcard-client", RedirectURIs: tc.redirects})
+			if tc.expectErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
