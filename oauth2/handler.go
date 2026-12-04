@@ -74,15 +74,20 @@ var oidcParameters = []string{
 }
 
 type Handler struct {
-	r InternalRegistry
-	c *config.DefaultProvider
+	r                  InternalRegistry
+	c                  *config.DefaultProvider
+	introspectionCache IntrospectionCache
 }
 
 func NewHandler(r InternalRegistry) *Handler {
-	return &Handler{
+	h := &Handler{
 		r: r,
 		c: r.Config(),
 	}
+	if provider, ok := r.(interface{ IntrospectionCache() IntrospectionCache }); ok {
+		h.introspectionCache = provider.IntrospectionCache()
+	}
+	return h
 }
 
 func (h *Handler) SetPublicRoutes(public *httprouterx.RouterPublic, corsMiddleware func(http.Handler) http.Handler) {
@@ -1015,8 +1020,17 @@ func (h *Handler) introspectOAuth2Token(w http.ResponseWriter, r *http.Request) 
 	token := r.PostForm.Get("token")
 	tokenType := r.PostForm.Get("token_type_hint")
 	scope := r.PostForm.Get("scope")
+	scopes := strings.Split(scope, " ")
+	issuer := h.c.IssuerURL(ctx).String()
 
-	tt, ar, err := h.r.OAuth2Provider().IntrospectToken(ctx, token, fosite.TokenType(tokenType), session, strings.Split(scope, " ")...)
+	if h.introspectionCache != nil {
+		if cached, ok := h.introspectionCache.LookupToken(ctx, issuer, token, fosite.TokenType(tokenType), scopes); ok {
+			h.writeIntrospectionResponse(w, r, cached)
+			return
+		}
+	}
+
+	tt, ar, err := h.r.OAuth2Provider().IntrospectToken(ctx, token, fosite.TokenType(tokenType), session, scopes...)
 	if err != nil {
 		x.LogError(r, err, h.r.Logger())
 		err := errors.WithStack(fosite.ErrInactiveToken.WithHint("An introspection strategy indicated that the token is inactive.").WithDebug(err.Error()))
@@ -1059,8 +1073,7 @@ func (h *Handler) introspectOAuth2Token(w http.ResponseWriter, r *http.Request) 
 		audience = fosite.Arguments{}
 	}
 
-	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
-	if err = json.NewEncoder(w).Encode(&Introspection{
+	result := &Introspection{
 		Active:            resp.IsActive(),
 		ClientID:          resp.GetAccessRequester().GetClient().GetID(),
 		Scope:             strings.Join(resp.GetAccessRequester().GetGrantedScopes(), " "),
@@ -1070,19 +1083,29 @@ func (h *Handler) introspectOAuth2Token(w http.ResponseWriter, r *http.Request) 
 		Username:          session.GetUsername(),
 		Extra:             session.Extra,
 		Audience:          audience,
-		Issuer:            h.c.IssuerURL(ctx).String(),
+		Issuer:            issuer,
 		ObfuscatedSubject: obfuscated,
 		TokenType:         resp.GetAccessTokenType(),
 		TokenUse:          string(resp.GetTokenUse()),
 		NotBefore:         resp.GetAccessRequester().GetRequestedAt().Unix(),
-	}); err != nil {
-		x.LogError(r, errors.WithStack(err), h.r.Logger())
 	}
 
+	if h.introspectionCache != nil {
+		h.introspectionCache.StoreToken(ctx, issuer, ar.GetID(), token, fosite.TokenType(tokenType), scopes, result, exp)
+	}
+	h.writeIntrospectionResponse(w, r, result)
+}
+
+func (h *Handler) writeIntrospectionResponse(w http.ResponseWriter, r *http.Request, result *Introspection) {
+	ctx := r.Context()
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+	if err := json.NewEncoder(w).Encode(result); err != nil {
+		x.LogError(r, errors.WithStack(err), h.r.Logger())
+	}
 	events.Trace(ctx,
 		events.AccessTokenInspected,
-		events.WithSubject(session.GetSubject()),
-		events.WithClientID(resp.GetAccessRequester().GetClient().GetID()),
+		events.WithSubject(result.Subject),
+		events.WithClientID(result.ClientID),
 	)
 }
 

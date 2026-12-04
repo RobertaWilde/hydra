@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gorilla/sessions"
@@ -94,6 +95,8 @@ type RegistrySQL struct {
 	migrator                    *sql.MigrationManager
 	dbOptsModifier              []func(details *pop.ConnectionDetails)
 	httpClientOpts              []httpx.ResilientOptions
+	introspectionCache          oauth2.IntrospectionCache
+	introspectionCacheOnce      sync.Once
 
 	keyManager     jwk.Manager
 	consentManager consent.Manager
@@ -486,6 +489,19 @@ func (m *RegistrySQL) OAuth2Provider() fosite.OAuth2Provider {
 		m.fop = fosite.NewOAuth2Provider(m, m.OAuth2ProviderConfig())
 	}
 	return m.fop
+}
+
+func (m *RegistrySQL) IntrospectionCache() oauth2.IntrospectionCache {
+	m.introspectionCacheOnce.Do(func() {
+		if !m.Config().IntrospectionCacheEnabled(contextx.RootContext) {
+			return
+		}
+		m.introspectionCache = oauth2.NewIntrospectionCache(
+			oauth2.WithIntrospectionCacheTTL(m.Config().IntrospectionCacheTTL(contextx.RootContext)),
+			oauth2.WithIntrospectionCacheMaxEntries(m.Config().IntrospectionCacheMaxEntries(contextx.RootContext)),
+		)
+	})
+	return m.introspectionCache
 }
 
 func (m *RegistrySQL) OpenIDJWTSigner() jwk.JWTSigner {

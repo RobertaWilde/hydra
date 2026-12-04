@@ -121,6 +121,9 @@ const (
 	KeyOAuth2GrantJWTOmitAssertionAudience       = "oauth2.grant.jwt.omit_assertion_audience"
 	KeyRefreshTokenHook                          = "oauth2.refresh_token_hook" // #nosec G101
 	KeyTokenHook                                 = "oauth2.token_hook"         // #nosec G101
+	KeyIntrospectionCacheEnabled                 = "oauth2.introspection.cache.enabled"
+	KeyIntrospectionCacheTTL                     = "oauth2.introspection.cache.ttl"
+	KeyIntrospectionCacheMaxEntries              = "oauth2.introspection.cache.max_entries"
 	KeyDevelopmentMode                           = "dev"
 	KeyFeatureFlagsLegacyAllowInsecureOrigins    = "feature_flags.legacy_allow_insecure_origins"
 )
@@ -329,6 +332,21 @@ func (p *DefaultProvider) DSN() string {
 
 func (p *DefaultProvider) EncryptSessionData(ctx context.Context) bool {
 	return p.getProvider(ctx).BoolF(KeyEncryptSessionData, true)
+}
+
+func (p *DefaultProvider) IntrospectionCacheEnabled(ctx context.Context) bool {
+	return p.getProvider(ctx).BoolF(KeyIntrospectionCacheEnabled, true)
+}
+
+func (p *DefaultProvider) IntrospectionCacheTTL(ctx context.Context) time.Duration {
+	return p.getProvider(ctx).DurationF(KeyIntrospectionCacheTTL, 30*time.Second)
+}
+
+func (p *DefaultProvider) IntrospectionCacheMaxEntries(ctx context.Context) int {
+	if maxEntries := p.getProvider(ctx).IntF(KeyIntrospectionCacheMaxEntries, 1_000_000); maxEntries > 0 {
+		return maxEntries
+	}
+	return 1_000_000
 }
 
 func (p *DefaultProvider) ExcludeNotBeforeClaim(ctx context.Context) bool {

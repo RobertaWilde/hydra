@@ -761,7 +761,11 @@ func (p *Persister) RevokeRefreshToken(ctx context.Context, id string) (err erro
 		trace.WithAttributes(events.ConsentRequestID(id)),
 	)
 	defer otelx.End(span, &err)
-	return p.deleteSessionByRequestID(ctx, id, sqlTableRefresh)
+	err = p.deleteSessionByRequestID(ctx, id, sqlTableRefresh)
+	if err == nil || errors.Is(err, fosite.ErrNotFound) {
+		p.invalidateIntrospectionCache(ctx, id)
+	}
+	return err
 }
 
 // RevokeAccessToken implements TokenRevocationStorage
@@ -770,7 +774,25 @@ func (p *Persister) RevokeAccessToken(ctx context.Context, id string) (err error
 		trace.WithAttributes(events.ConsentRequestID(id)),
 	)
 	defer otelx.End(span, &err)
-	return p.deleteSessionByRequestID(ctx, id, sqlTableAccess)
+	err = p.deleteSessionByRequestID(ctx, id, sqlTableAccess)
+	if err == nil || errors.Is(err, fosite.ErrNotFound) {
+		p.invalidateIntrospectionCache(ctx, id)
+	}
+	return err
+}
+
+func (p *Persister) invalidateIntrospectionCache(ctx context.Context, generation string) {
+	provider, ok := p.r.(interface {
+		IntrospectionCache() oauth2.IntrospectionCache
+	})
+	if !ok {
+		return
+	}
+	cache := provider.IntrospectionCache()
+	if cache == nil {
+		return
+	}
+	cache.InvalidateGeneration(ctx, p.r.Config().IssuerURL(ctx).String(), generation)
 }
 
 // FlushInactiveAccessTokens implements FositeStorer

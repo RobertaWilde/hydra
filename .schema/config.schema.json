@@ -750,6 +750,41 @@
             }
           }
         },
+        "introspection": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Configures OAuth 2.0 token introspection.",
+          "properties": {
+            "cache": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Configures the in-process cache for successful token introspection results. Entries are invalidated by token generation when a token is revoked.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enables caching of successful token introspection results."
+                },
+                "ttl": {
+                  "type": "string",
+                  "default": "30s",
+                  "description": "Maximum time an active introspection result may be served from cache. Cached results never outlive the token.",
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/duration"
+                    }
+                  ]
+                },
+                "max_entries": {
+                  "type": "integer",
+                  "default": 1000000,
+                  "minimum": 1,
+                  "description": "Maximum number of introspection results kept in memory."
+                }
+              }
+            }
+          }
+        },
         "exclude_not_before_claim": {
           "type": "boolean",
           "description": "Set to true if you want to omit the `nbf` (not valid before) claim in the access token.",
