@@ -1,0 +1,17 @@
+{
+  "root": "/home/dev/feedback/uid69538",
+  "B": "/home/dev/feedback/uid69538",
+  "sha": "b892b5d77c3ac3c3c08539fbcd0f07059c08aa24",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "ory",
+    "repo": "hydra",
+    "sha": "b892b5d77c3ac3c3c08539fbcd0f07059c08aa24"
+  },
+  "fork": {
+    "owner": "RobertaWilde",
+    "repo": "hydra",
+    "cloneUrl": "https://github.com/RobertaWilde/hydra.git"
+  },
+  "at": "2026-12-05T16:46:44.969Z"
+}

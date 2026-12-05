@@ -21,6 +21,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/tidwall/gjson"
 
+	"github.com/ory/hydra/v2/audience"
 	"github.com/ory/hydra/v2/client"
 	"github.com/ory/hydra/v2/consent"
 	"github.com/ory/hydra/v2/driver/config"
@@ -76,12 +77,18 @@ var oidcParameters = []string{
 type Handler struct {
 	r InternalRegistry
 	c *config.DefaultProvider
+	// audienceTable is the fallback convergence ledger used when the registry
+	// does not provide a shared one (e.g. handlers constructed directly in
+	// unit tests). Production wiring uses the registry-shared table so the
+	// public token route and the admin introspection route share rows.
+	audienceTable *audience.Table
 }
 
 func NewHandler(r InternalRegistry) *Handler {
 	return &Handler{
-		r: r,
-		c: r.Config(),
+		r:             r,
+		c:             r.Config(),
+		audienceTable: audience.NewTable(),
 	}
 }
 
@@ -972,6 +979,19 @@ type _ struct {
 	//
 	// in: formData
 	Scope string `json:"scope"`
+
+	// The audience identifier of the resource server calling the introspection
+	// endpoint, i.e. the actual requester. It may be repeated or provided as a
+	// single space-delimited value. When set, Hydra intersects the token's
+	// declared allowed-audience set with this requester audience and returns
+	// active=false when the intersection is empty (an out-of-bounds token, for
+	// example a service-A token presented to service B). The same identity may
+	// be supplied via the `aud` or `resource` form parameters or the
+	// `X-Audience` / `X-Resource-Server` headers. When omitted, introspection
+	// keeps its legacy behavior without audience convergence.
+	//
+	// in: formData
+	Audience string `json:"audience"`
 }
 
 // swagger:route POST /admin/oauth2/introspect oAuth2 introspectOAuth2Token
@@ -1048,6 +1068,24 @@ func (h *Handler) introspectOAuth2Token(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Audience convergence at introspection: intersect the token's declared
+	// allowed-audience set with the actual requesting resource server and
+	// reject out-of-bounds use (for example a service-A token presented to
+	// service B). Requests that do not identify a requester keep the legacy
+	// introspection behavior.
+	convergence, convergenceErr := h.enforceAudienceConvergence(r, token, resp.GetAccessRequester())
+	if convergenceErr != nil {
+		x.LogError(r, convergenceErr, h.r.Logger())
+		h.r.OAuth2Provider().WriteIntrospectionError(ctx, w, convergenceErr)
+		events.Trace(ctx,
+			events.AccessTokenInspected,
+			events.WithSubject(session.GetSubject()),
+			events.WithClientID(resp.GetAccessRequester().GetClient().GetID()),
+			events.WithError(convergenceErr),
+		)
+		return
+	}
+
 	var obfuscated string
 	if len(session.Claims.Subject) > 0 && session.Claims.Subject != session.Subject {
 		obfuscated = session.Claims.Subject
@@ -1068,7 +1106,7 @@ func (h *Handler) introspectOAuth2Token(w http.ResponseWriter, r *http.Request) 
 		IssuedAt:          resp.GetAccessRequester().GetRequestedAt().Unix(),
 		Subject:           session.GetSubject(),
 		Username:          session.GetUsername(),
-		Extra:             session.Extra,
+		Extra:             introspectionExtra(session.Extra, convergence),
 		Audience:          audience,
 		Issuer:            h.c.IssuerURL(ctx).String(),
 		ObfuscatedSubject: obfuscated,
@@ -1255,6 +1293,11 @@ func (h *Handler) oauth2TokenExchange(w http.ResponseWriter, r *http.Request) {
 		events.Trace(ctx, events.TokenExchangeError, events.WithRequest(accessRequest), events.WithError(err))
 		return
 	}
+
+	// Issuance-time audience declaration: bind the minted token to its
+	// granted allowed-audience set in the convergence table. Introspection
+	// later intersects this set with the actual requesting resource server.
+	h.declareTokenAudience(accessResponse.GetAccessToken(), accessRequest)
 
 	h.r.OAuth2Provider().WriteAccessResponse(ctx, w, accessRequest, accessResponse)
 }

@@ -21,6 +21,7 @@ import (
 
 	"github.com/ory/herodot"
 	"github.com/ory/hydra/v2/aead"
+	"github.com/ory/hydra/v2/audience"
 	"github.com/ory/hydra/v2/client"
 	"github.com/ory/hydra/v2/consent"
 	"github.com/ory/hydra/v2/driver/config"
@@ -74,6 +75,7 @@ type RegistrySQL struct {
 	trc                         *otelx.Tracer
 	tracerWrapper               func(*otelx.Tracer) *otelx.Tracer
 	arhs                        []oauth2.AccessRequestHook
+	audienceTable               *audience.Table
 	basePersister               *sql.BasePersister
 	accessTokenStorage          foauth2.AccessTokenStorage
 	authorizeCodeStorage        foauth2.AuthorizeCodeStorage
@@ -637,6 +639,15 @@ func (m *RegistrySQL) AccessRequestHooks() []oauth2.AccessRequestHook {
 		}
 	}
 	return m.arhs
+}
+
+// AudienceConvergenceTable returns the shared in-memory convergence ledger
+// binding issued tokens to their declared allowed-audience sets. The public
+// token endpoint declares rows while the admin introspection endpoint
+// converges them against the actual requesting resource server, so both route
+// groups must use this same instance.
+func (m *RegistrySQL) AudienceConvergenceTable() *audience.Table {
+	return m.audienceTable
 }
 
 func (m *RegistrySQL) HSMContext() hsm.Context {

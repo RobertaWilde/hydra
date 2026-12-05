@@ -12,6 +12,7 @@ import (
 	"github.com/ory/x/httpx"
 	"github.com/ory/x/otelx"
 
+	"github.com/ory/hydra/v2/audience"
 	"github.com/ory/hydra/v2/client"
 	"github.com/ory/hydra/v2/consent"
 	"github.com/ory/hydra/v2/driver/config"
@@ -60,9 +61,10 @@ func newRegistryWithoutInit(c *config.DefaultProvider, l *logrusx.Logger) (*Regi
 	}
 
 	return &RegistrySQL{
-		l:           l,
-		conf:        c,
-		initialPing: defaultInitialPing,
+		l:             l,
+		conf:          c,
+		initialPing:   defaultInitialPing,
+		audienceTable: audience.NewTable(),
 	}, nil
 }
 
