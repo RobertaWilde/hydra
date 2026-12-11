@@ -46,6 +46,12 @@ func (f *Fosite) IntrospectToken(ctx context.Context, token string, tokenUse Tok
 	var found = false
 	var foundTokenUse TokenUse = ""
 
+	// Introspection populates the session while reading token state. Callers may
+	// reuse a session across requests, so clone it to keep concurrent
+	// introspections from decoding into the same maps and fields.
+	if session != nil {
+		session = session.Clone()
+	}
 	ar := NewAccessRequest(session)
 	for _, validator := range f.Config.GetTokenIntrospectionHandlers(ctx) {
 		tu, err := validator.IntrospectToken(ctx, token, tokenUse, ar, scopes)

@@ -7,7 +7,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,6 +20,34 @@ import (
 	"github.com/ory/hydra/v2/fosite/internal"
 	"github.com/ory/hydra/v2/fosite/storage"
 )
+
+type sessionWritingIntrospector struct{}
+
+func (sessionWritingIntrospector) IntrospectToken(ctx context.Context, token string, tokenUse TokenUse, accessRequest AccessRequester, scopes []string) (TokenUse, error) {
+	accessRequest.GetSession().SetExpiresAt(AccessToken, time.Unix(1, 0))
+	return AccessToken, nil
+}
+
+func TestIntrospectTokenClonesSessionPerCall(t *testing.T) {
+	config := new(Config)
+	f := compose.ComposeAllEnabled(config, storage.NewMemoryStore(), nil).(*Fosite)
+	config.TokenIntrospectionHandlers = TokenIntrospectionHandlers{sessionWritingIntrospector{}}
+
+	session := &DefaultSession{}
+	var wg sync.WaitGroup
+	for range 128 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, ar, err := f.IntrospectToken(context.Background(), "token", AccessToken, session)
+			assert.NoError(t, err)
+			assert.Equal(t, time.Unix(1, 0), ar.GetSession().GetExpiresAt(AccessToken))
+		}()
+	}
+	wg.Wait()
+
+	assert.True(t, session.GetExpiresAt(AccessToken).IsZero(), "the caller's session must not be populated by introspection")
+}
 
 func TestAccessTokenFromRequestNoToken(t *testing.T) {
 	req, _ := http.NewRequest("GET", "http://example.com/test", nil)

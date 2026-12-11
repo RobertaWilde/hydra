@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/rsa"
 	"crypto/sha256"
 	"strings"
@@ -34,9 +35,15 @@ var SHA256HashSize = crypto.SHA256.Size()
 
 type GetPrivateKeyFunc func(ctx context.Context) (interface{}, error)
 
+// GetKeyFunc resolves the verification key for a parsed but unverified token.
+// It receives the token headers, which allows callers to select the key named
+// by the "kid" header from a key set.
+type GetKeyFunc func(ctx context.Context, token *Token) (interface{}, error)
+
 // DefaultSigner is responsible for generating and validating JWT challenges
 type DefaultSigner struct {
 	GetPrivateKey GetPrivateKeyFunc
+	GetKey        GetKeyFunc
 }
 
 // Generate generates a new authorize code or returns an error. set secret
@@ -55,6 +62,10 @@ func (j *DefaultSigner) Generate(ctx context.Context, claims MapClaims, header M
 		return generateToken(claims, header, jose.RS256, t)
 	case *ecdsa.PrivateKey:
 		return generateToken(claims, header, jose.ES256, t)
+	case ed25519.PrivateKey:
+		return generateToken(claims, header, jose.EdDSA, t)
+	case *ed25519.PrivateKey:
+		return generateToken(claims, header, jose.EdDSA, *t)
 	case jose.OpaqueSigner:
 		switch tt := t.Public().Key.(type) {
 		case *rsa.PrivateKey:
@@ -81,47 +92,85 @@ func (j *DefaultSigner) Generate(ctx context.Context, claims MapClaims, header M
 
 // Validate validates a token and returns its signature or an error if the token is not valid.
 func (j *DefaultSigner) Validate(ctx context.Context, token string) (string, error) {
-	key, err := j.GetPrivateKey(ctx)
-	if err != nil {
+	if _, err := j.Decode(ctx, token); err != nil {
 		return "", err
 	}
 
-	if t, ok := key.(*jose.JSONWebKey); ok {
-		key = t.Key
-	}
-
-	switch t := key.(type) {
-	case *rsa.PrivateKey:
-		return validateToken(token, t.PublicKey)
-	case *ecdsa.PrivateKey:
-		return validateToken(token, t.PublicKey)
-	case jose.OpaqueSigner:
-		return validateToken(token, t.Public().Key)
-	default:
-		return "", errors.New("Unable to validate token. Invalid PrivateKey type")
-	}
+	return getTokenSignature(token)
 }
 
 // Decode will decode a JWT token
 func (j *DefaultSigner) Decode(ctx context.Context, token string) (*Token, error) {
-	key, err := j.GetPrivateKey(ctx)
+	return ParseWithClaims(token, MapClaims{}, func(token *Token) (interface{}, error) {
+		return j.verificationKey(ctx, token)
+	})
+}
+
+func (j *DefaultSigner) verificationKey(ctx context.Context, token *Token) (interface{}, error) {
+	var (
+		key interface{}
+		err error
+	)
+	if j.GetKey != nil {
+		key, err = j.GetKey(ctx, token)
+	} else {
+		key, err = j.GetPrivateKey(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
 
-	if t, ok := key.(*jose.JSONWebKey); ok {
-		key = t.Key
+	return publicKey(key), nil
+}
+
+// publicKey normalizes keys to a *jose.JSONWebKey containing only public key
+// material. The JWT parser handles both private and public keys, but go-jose
+// only verifies with public key types. Returning a JWK also avoids pointer
+// conversions for slice-typed keys such as ed25519.PublicKey.
+func publicKey(key interface{}) interface{} {
+	switch k := key.(type) {
+	case nil:
+		return nil
+	case *jose.JSONWebKey:
+		return publicJSONWebKey(k)
+	case jose.JSONWebKey:
+		return publicJSONWebKey(&k)
+	case *rsa.PrivateKey:
+		return &jose.JSONWebKey{Key: &k.PublicKey}
+	case *ecdsa.PrivateKey:
+		return &jose.JSONWebKey{Key: &k.PublicKey}
+	case ed25519.PrivateKey:
+		return &jose.JSONWebKey{Key: k.Public()}
+	case *ed25519.PrivateKey:
+		return &jose.JSONWebKey{Key: k.Public()}
+	case jose.OpaqueSigner:
+		return &jose.JSONWebKey{Key: k.Public().Key}
+	default:
+		return &jose.JSONWebKey{Key: key}
+	}
+}
+
+func publicJSONWebKey(key *jose.JSONWebKey) *jose.JSONWebKey {
+	if key == nil {
+		return nil
+	}
+	if public := key.Public(); public.Key != nil {
+		return &public
 	}
 
-	switch t := key.(type) {
-	case *rsa.PrivateKey:
-		return decodeToken(token, t.PublicKey)
-	case *ecdsa.PrivateKey:
-		return decodeToken(token, t.PublicKey)
+	// go-jose does not understand crypto.Signer / HSM keys, so extract the
+	// public half manually.
+	switch k := key.Key.(type) {
+	case crypto.Signer:
+		public := *key
+		public.Key = k.Public()
+		return &public
 	case jose.OpaqueSigner:
-		return decodeToken(token, t.Public().Key)
+		public := *key
+		public.Key = k.Public().Key
+		return &public
 	default:
-		return nil, errors.New("Unable to decode token. Invalid PrivateKey type")
+		return key
 	}
 }
 
